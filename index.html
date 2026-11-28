@@ -128,7 +128,8 @@ textarea.c-in{resize:vertical;min-height:38px}
 .diagh{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:800;color:var(--navy)}
 .diagh button{font-size:12.5px;font-weight:800;padding:6px 12px;border-radius:999px;border:1.5px solid var(--navy);background:#fff;color:var(--navy);cursor:pointer}
 .dg{border-radius:10px;padding:8px 10px;background:var(--gray-soft);font-size:12.5px;line-height:1.55}
-.dg.ok{background:var(--ok-soft)}.dg.ng{background:var(--warn-soft)}
+.dg.ok{background:var(--ok-soft)}.dg.ng{background:var(--warn-soft)}.dg.ai{background:#eef3ff;border:1.5px dashed #9aa6c7}.dg.pend{background:#f4f6fa;border:1.5px dashed var(--line)}.dg.fail{background:var(--red-soft)}
+.dg .aitag{font-size:12px;font-weight:800;color:#3b4f8f}.dgbs{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px}.dgb{font-size:12px;font-weight:800;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:#fff;cursor:pointer}.dgb.ok{border-color:var(--ok);color:var(--ok)}
 .dg .dgt{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}.dg .dgt b{font-size:13px}.dg .dgt .sc{margin-left:auto;font-weight:900}
 .dg.ok .sc{color:var(--ok)}.dg.ng .sc{color:var(--warn)}.dg small{color:var(--muted)}.dg a{color:var(--navy);font-weight:700}
 .dmodal{position:fixed;inset:0;background:rgba(10,16,32,.55);z-index:60;display:flex;align-items:center;justify-content:center;padding:14px}
@@ -417,7 +418,8 @@ function applyData(res){
   Object.keys(S.pending).forEach(k => { if(S.records[k]) incoming[k] = S.records[k]; });
   S.records = incoming;
   S.sims = res.sims || [];
-  S.diags = res.diags || [];
+  const tmp=(S.diags||[]).filter(d=>d.row==='tmp'&&d.status==='판독 중'&&!(res.diags||[]).some(x=>x.studentId===d.studentId&&x.status==='판독 중'));
+  S.diags = (res.diags || []).concat(tmp);
   recompute();
   S.lastSync = new Date();
 }
@@ -551,79 +553,107 @@ function filtered(){
 }
 const SIM_SETS={DY:'동아윤',DY68:'동아윤',DY4:'동아윤',DI68:'동아이',MR46:'미래엔',MR57:'미래엔',BS78:'비상',NK78:'능률김',CJ46:'천재소',CJ67:'천재소'};
 const SIM_OPEN=new Set();
-/* ---------- 진단시트 사진 → AI 판독 ---------- */
+/* ---------- 진단시트 사진 → AI 판독 (백그라운드) ---------- */
 function diagPct(d){ const s=parseFloat(d.score), t=parseFloat(d.total); if(isNaN(s)) return null; if(!isNaN(t)&&t>0&&t!==100) return Math.round(s/t*100); return Math.round(s); }
+function upsertDiag(d, job){
+  S.diags=(S.diags||[]).filter(x=>!(job && x._job===job));
+  const i=S.diags.findIndex(x=>x.row===d.row && d.row!=='tmp'); if(i>=0) S.diags[i]=d; else S.diags.push(d);
+}
 function diagHTML(a){
   const list=(S.diags||[]).filter(d=>d.studentId===a.id).slice().reverse();
-  const rows=list.map(d=>{ const p=diagPct(d); const ok=p!=null&&p>=90;
-    return `<div class="dg ${p==null?'':ok?'ok':'ng'}"><div class="dgt"><b>${esc(d.round?d.round+'차 ':'')}${esc(d.test||'')}</b><span>${esc(d.bookLesson||'')}</span><span class="sc">${d.score!==''?esc(d.score)+(d.total?' / '+esc(d.total):'')+(p!=null&&d.total&&d.total!=='100'?` (${p}점)`:''):''}${p!=null?(ok?' · 통과':' · 재시험'):''}</span></div>`+
+  const rows=list.map(d=>{
+    const st=d.status||'확인 완료';
+    if(st==='판독 중'){
+      return `<div class="dg pend"><div class="dgt"><b>⏳ AI가 진단시트를 읽는 중…</b></div><small>${esc(d.savedAt||'방금')} 올림 · 다른 학생을 봐도 괜찮아요. 끝나면 여기에 결과가 떠요 (보통 30초~1분).</small>${d.row!=='tmp'?`<div class="dgbs"><button class="dgb" data-diagretry="${esc(d.row)}">오래 걸리면: 다시 판독</button></div>`:''}</div>`;
+    }
+    if(st==='판독 실패'){
+      return `<div class="dg fail"><div class="dgt"><b>⚠ AI가 읽지 못했어요</b></div>${d.note?`<div>${esc(d.note)}</div>`:''}<div class="dgbs">${d.row!=='tmp'?`<button class="dgb" data-diagretry="${esc(d.row)}">🔄 다시 판독</button><button class="dgb" data-diagedit="${esc(d.row)}">직접 입력</button>`:''}${d.photo?`<a href="${esc(d.photo)}" target="_blank" rel="noopener">사진 보기</a>`:''}</div></div>`;
+    }
+    const p=diagPct(d); const ok=p!=null&&p>=90; const ai=st==='AI 판독';
+    return `<div class="dg ${ai?'ai':p==null?'':ok?'ok':'ng'}"><div class="dgt"><b>${esc(d.round?d.round+'차 ':'')}${esc(d.test||'')}</b><span>${esc(d.bookLesson||'')}</span><span class="sc">${d.score!==''?esc(d.score)+(d.total?' / '+esc(d.total):'')+(p!=null&&d.total&&d.total!=='100'?` (${p}점)`:''):''}${p!=null?(ok?' · 통과':' · 재시험'):''}</span></div>`+
+      (ai?`<div class="aitag">🤖 AI 판독 — 맞는지 확인해 주세요${d.note?` · ${esc(d.note)}`:''}</div>`:'')+
       (d.wrong?`<div>✗ 틀린 번호: <b>${esc(d.wrong)}</b></div>`:'')+(d.weak?`<div style="white-space:pre-line">📌 부족한 부분: ${esc(d.weak)}</div>`:'')+
-      `<small>${esc(d.date||'')} · ${esc(d.by||'')} 선생님${d.photo?` · <a href="${esc(d.photo)}" target="_blank" rel="noopener">사진 보기</a>`:''}</small></div>`; }).join('');
+      `<div class="dgbs">${ai?`<button class="dgb ok" data-diagok="${esc(d.row)}">✓ 맞아요</button>`:''}<button class="dgb" data-diagedit="${esc(d.row)}">수정</button><small>${esc(d.date||'')} · ${esc(d.by||'')} 선생님${d.photo?` · <a href="${esc(d.photo)}" target="_blank" rel="noopener">사진 보기</a>`:''}</small></div></div>`; }).join('');
   return `<div class="diagbox"><div class="diagh"><span>📷 진단시트</span><button data-diagup="${esc(a.id)}">사진 올리기</button></div>${rows}</div>`;
 }
-const DG={a:null, date:'', img:'', mime:'image/jpeg'};
-function dmSet(id,v){ const el=$('#'+id); if(el && v!=null && v!=='') el.value=v; }
-function dmStat(t,err){ const s=$('#dmStat'); s.textContent=t; s.classList.toggle('err',!!err); }
+const DG={a:null, date:'', edit:null};
+function dmSet(id,v){ const el=$('#'+id); if(el) el.value=(v==null?'':v); }
 function resizeImage(file){
   return new Promise((ok,no)=>{ const fr=new FileReader(); fr.onerror=no; fr.onload=()=>{ const im=new Image(); im.onerror=no; im.onload=()=>{
     const M=1600; let w=im.naturalWidth, h=im.naturalHeight; const r=Math.min(1, M/Math.max(w,h)); w=Math.round(w*r); h=Math.round(h*r);
     const c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').drawImage(im,0,0,w,h);
     ok(c.toDataURL('image/jpeg',0.85)); }; im.src=fr.result; }; fr.readAsDataURL(file); });
 }
-async function diagRun(){
-  const a=DG.a; const t0=Date.now(); const tick=()=>dmStat(`🤖 AI가 진단시트를 읽고 있어요… ${Math.round((Date.now()-t0)/1000)}초 (보통 20~40초, 붐비면 1분)`); tick(); clearInterval(DG.timer); DG.timer=setInterval(tick,1000); $('#dmSave').disabled=true; $('#dmNote').textContent='';
-  try{
-    const res=await apiPost({action:'diagRead', image:DG.img, mime:DG.mime, studentName:a.name, school:a.school});
-    clearInterval(DG.timer); if(DG.a!==a) return;
-    if(!res.ok) throw new Error(res.error||'판독 실패');
-    const r=res.read||{};
-    if(r.test) dmSet('dmTest', /재/.test(r.test)?'재도전':'Simulation');
-    if(r.round) dmSet('dmRound', String(r.round));
-    dmSet('dmBook', [r.book, r.lesson].filter(Boolean).join(' '));
-    dmSet('dmScore', r.score); dmSet('dmTotal', r.total);
-    dmSet('dmWrong', (r.wrong||[]).join(', '));
-    const areas=(r.areas||[]).filter(x=>x&&x.area).sort((x,y)=>(y.wrong||0)-(x.wrong||0)).map(x=>`${x.area}${x.wrong?` (${x.wrong}문항)`:''}`);
-    dmSet('dmWeak', (r.weak&&r.weak.length?r.weak.join(' / '):'')+(areas.length?(r.weak&&r.weak.length?'\n':'')+'영역별: '+areas.join(', '):''));
-    dmStat(r.confidence==='low'?'⚠ 사진이 잘 안 읽혔어요. 아래 값을 꼭 확인해 주세요.':'✅ 다 읽었어요. 맞는지 확인하고 저장하세요.', r.confidence==='low');
-    if(r.note) $('#dmNote').textContent='AI 메모: '+r.note;
-  }catch(err){
-    const m=String(err.message||err);
-    dmStat(m.indexOf('NO_KEY')>=0?'AI 연결(API 키)이 아직 설정되지 않았어요. 아래 칸에 직접 입력해서 저장할 수 있어요.':m.indexOf('unknown')>=0?'서버(Code.gs)를 새 버전으로 배포해 주세요. 직접 입력해서 저장은 가능해요.':'AI가 읽지 못했어요 — 직접 입력해서 저장할 수 있어요. ('+m.slice(0,80)+')', true);
-  }finally{ clearInterval(DG.timer); $('#dmSave').disabled=false; }
+function nextDate(a){ if(S.date && S.date!=='ALL') return S.date; const t=dateSortKey(todayKey()); const ds=a.dates.slice().sort((x,y)=>dateSortKey(x)-dateSortKey(y)); return ds.find(d=>dateSortKey(d)>=t)||ds[ds.length-1]||todayKey(); }
+function setSimFromDiag(d){
+  // 재도전 + 회차 + 점수가 있으면 그 날짜 카드의 Sim n차 버튼을 통과/재시험으로
+  const a=(S.applicants||[]).find(x=>x.id===d.studentId); const p=diagPct(d);
+  if(!a || d.test!=='재도전' || p==null || !['1','2','3'].includes(String(d.round)) || !a.dates.includes(d.date)) return '';
+  const k=d.date+'|'+a.id, v=p>=90?'통과':'재시험';
+  S.records[k]=Object.assign({},rec_for(a,d.date),{['sim'+d.round]:v}); S.pending[k]=true; push(k,a);
+  return ` · Sim ${d.round}차 → ${v}`;
 }
-function diagClose(){ clearInterval(DG.timer); $('#diagModal').classList.add('hidden'); DG.a=null; DG.img=''; $('#diagFile').value=''; }
+// 1) 사진 고르면 바로 서버로 보내고 끝 (기다리지 않음)
 document.addEventListener('click', e=>{
   const b=e.target.closest('[data-diagup]'); if(!b) return;
   const a=(S.applicants||[]).find(x=>x.id===b.dataset.diagup); if(!a) return;
-  DG.a=a;
-  if(S.date && S.date!=='ALL') DG.date=S.date; else { const t=dateSortKey(todayKey()); const ds=a.dates.slice().sort((x,y)=>dateSortKey(x)-dateSortKey(y)); DG.date=ds.find(d=>dateSortKey(d)>=t)||ds[ds.length-1]||todayKey(); }
-  $('#diagFile').click();
+  DG.a=a; DG.date=nextDate(a); $('#diagFile').click();
 });
 document.addEventListener('change', async e=>{
   if(e.target.id!=='diagFile' || !e.target.files || !e.target.files[0] || !DG.a) return;
-  const a=DG.a;
-  ['dmBook','dmScore','dmTotal','dmWrong','dmWeak'].forEach(id=>$('#'+id).value=''); $('#dmTest').value='재도전'; $('#dmRound').value='1';
-  $('#dmWho').textContent=`${a.name} · ${dayLabel(DG.date)} 진단시트`; $('#diagModal').classList.remove('hidden'); dmStat('사진 준비 중…');
-  try{ DG.img=await resizeImage(e.target.files[0]); DG.mime='image/jpeg'; $('#dmImg').src=DG.img; }catch(err){ dmStat('사진을 열지 못했어요. 다른 사진으로 해 주세요.', true); return; }
-  diagRun();
+  const a=DG.a, date=DG.date, file=e.target.files[0]; e.target.value=''; DG.a=null;
+  let img; try{ img=await resizeImage(file); }catch(err){ toast('사진을 열지 못했어요. 다른 사진으로 해 주세요.'); return; }
+  const job='j'+Date.now()+Math.random().toString(36).slice(2,6);
+  upsertDiag({row:'tmp', _job:job, studentId:a.id, name:a.name, date, status:'판독 중', savedAt:'방금'}); render();
+  toast(`${a.name} 진단시트를 AI에게 맡겼어요. 다른 학생 보셔도 돼요.`);
+  try{
+    const res=await apiPost({action:'diagAuto', studentId:a.id, name:a.name, school:a.school, date, image:img, mime:'image/jpeg'});
+    if(!res.ok) throw new Error(res.error||'실패');
+    upsertDiag(res.diag, job); render();
+    toast(res.diag.status==='AI 판독'?`✅ ${a.name} 판독 완료 — 카드에서 확인해 주세요`:`⚠ ${a.name} 판독 실패 — [다시 판독]을 눌러 주세요`);
+  }catch(err){
+    upsertDiag({row:'tmp', _job:job, studentId:a.id, name:a.name, date, status:'판독 실패', note:(String(err.message||err).indexOf('unknown')>=0?'서버(Code.gs)를 새 버전으로 배포해 주세요':'연결이 끊겼어요. 잠시 뒤 새로고침해서 확인해 주세요.')}, job); render();
+  }
 });
-document.addEventListener('click', e=>{ if(e.target.id==='dmRetry' && DG.a && DG.img) diagRun(); });
+// 2) 다시 판독 (백그라운드)
+document.addEventListener('click', async e=>{
+  const b=e.target.closest('[data-diagretry]'); if(!b) return;
+  const d=(S.diags||[]).find(x=>x.row===b.dataset.diagretry); if(!d) return;
+  Object.assign(d,{status:'판독 중', note:''}); diagClose(); render(); toast(`${d.name} 다시 판독 중… 다른 학생 보셔도 돼요.`);
+  try{ const res=await apiPost({action:'diagRetry', row:d.row}); if(!res.ok) throw new Error(res.error); upsertDiag(res.diag); render(); toast(res.diag.status==='AI 판독'?`✅ ${d.name} 판독 완료`:`⚠ ${d.name} 판독 실패`); }
+  catch(err){ d.status='판독 실패'; d.note=String(err.message||err).slice(0,120); render(); }
+});
+// 3) 확인(맞아요)
+document.addEventListener('click', async e=>{
+  const b=e.target.closest('[data-diagok]'); if(!b) return;
+  const d=(S.diags||[]).find(x=>x.row===b.dataset.diagok); if(!d) return;
+  b.disabled=true; b.textContent='저장 중…';
+  try{ const res=await apiPost({action:'diagUpdate', row:d.row, status:'확인 완료'}); if(!res.ok) throw new Error(res.error); upsertDiag(res.diag); const ex=setSimFromDiag(res.diag); render(); toast(`${d.name} 진단시트 확인 완료${ex}`); }
+  catch(err){ toast('저장 실패 — '+(err.message||err)); render(); }
+});
+// 4) 수정 / 직접 입력 → 창 열기
+document.addEventListener('click', e=>{
+  const b=e.target.closest('[data-diagedit]'); if(!b) return;
+  const d=(S.diags||[]).find(x=>x.row===b.dataset.diagedit); if(!d) return;
+  DG.edit=d;
+  $('#dmWho').textContent=`${d.name} · ${dayLabel(d.date)} 진단시트`;
+  $('#dmImg').style.display='none';
+  const st=$('#dmStat'); st.classList.remove('err'); st.innerHTML=d.photo?`<a href="${esc(d.photo)}" target="_blank" rel="noopener">📷 사진 크게 보기</a>`:'';
+  $('#dmTest').value=d.test||'재도전'; $('#dmRound').value=['1','2','3'].includes(String(d.round))?String(d.round):'1';
+  dmSet('dmBook',d.bookLesson); dmSet('dmScore',d.score); dmSet('dmTotal',d.total); dmSet('dmWrong',d.wrong); dmSet('dmWeak',d.weak);
+  $('#dmNote').textContent=d.note?('AI 메모: '+d.note):'';
+  const rb=$('#dmRetry'); rb.style.display=d.fileId?'':'none'; rb.dataset.diagretry=d.row;
+  $('#diagModal').classList.remove('hidden');
+});
+function diagClose(){ $('#diagModal').classList.add('hidden'); DG.edit=null; }
 ['dmClose','dmCancel'].forEach(id=>document.addEventListener('click', e=>{ if(e.target.id===id) diagClose(); }));
 document.addEventListener('click', async e=>{
-  if(e.target.id!=='dmSave' || !DG.a) return;
-  const a=DG.a, btn=e.target; btn.disabled=true; btn.textContent='저장 중…';
-  const body={action:'diagSave', studentId:a.id, name:a.name, school:a.school, date:DG.date, test:$('#dmTest').value, round:$('#dmRound').value,
-    bookLesson:$('#dmBook').value.trim(), score:$('#dmScore').value.trim(), total:$('#dmTotal').value.trim(), wrong:$('#dmWrong').value.trim(), weak:$('#dmWeak').value.trim(), image:DG.img, mime:DG.mime};
-  try{
-    const res=await apiPost(body); if(!res.ok) throw new Error(res.error||'저장 실패');
-    (S.diags=S.diags||[]).push(res.diag);
-    const p=diagPct(res.diag); let extra='';
-    if(body.test==='재도전' && p!=null && ['1','2','3'].includes(body.round)){
-      const k=DG.date+'|'+a.id, v=p>=90?'통과':'재시험';
-      if(a.dates.includes(DG.date)){ S.records[k]=Object.assign({},rec_for(a,DG.date),{['sim'+body.round]:v}); S.pending[k]=true; push(k,a); extra=` · Sim ${body.round}차 → ${v}`; }
-    }
-    diagClose(); render(); toast(`${a.name} 진단시트를 저장했어요${extra}`);
-  }catch(err){ toast('저장 실패 — '+(String(err.message||err).indexOf('unknown')>=0?'서버(Code.gs)를 새 버전으로 배포해 주세요':(err.message||err))); }
+  if(e.target.id!=='dmSave' || !DG.edit) return;
+  const d=DG.edit, btn=e.target; btn.disabled=true; btn.textContent='저장 중…';
+  const body={action:'diagUpdate', row:d.row, status:'확인 완료', test:$('#dmTest').value, round:$('#dmRound').value,
+    bookLesson:$('#dmBook').value.trim(), score:$('#dmScore').value.trim(), total:$('#dmTotal').value.trim(), wrong:$('#dmWrong').value.trim(), weak:$('#dmWeak').value.trim()};
+  try{ const res=await apiPost(body); if(!res.ok) throw new Error(res.error||'저장 실패'); upsertDiag(res.diag); const ex=setSimFromDiag(res.diag); diagClose(); render(); toast(`${d.name} 진단시트를 저장했어요${ex}`); }
+  catch(err){ toast('저장 실패 — '+(String(err.message||err).indexOf('unknown')>=0?'서버(Code.gs)를 새 버전으로 배포해 주세요':(err.message||err))); }
   finally{ btn.disabled=false; btn.textContent='저장'; }
 });
 function simLine(x){
