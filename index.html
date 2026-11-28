@@ -113,6 +113,7 @@ textarea.c-in{resize:vertical;min-height:38px}
 .c-foot .failed{color:var(--red);font-weight:800}
 .tel{color:var(--navy);font-weight:700;text-decoration:none}
 .wa .wm{font-style:normal;font-weight:900;margin-right:4px}.wa .wm.ok{color:var(--ok)}.wa .wm.pt{color:var(--warn)}.wa .wm.ng{color:var(--red)}
+.wa .wbt{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0 2px 18px}.wa .wbt button{font-size:11.5px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;background:#fff;cursor:pointer;font-weight:700;color:var(--txt)}.wa .wbt button.ok{border-color:var(--ok);color:var(--ok)}.wa .wbt em{font-style:normal;font-size:11px;color:var(--muted)}
 .wa .wk{font-size:12px;color:var(--muted);margin:2px 0 4px 18px}.wa .na{color:var(--muted)}.wnote{font-size:11.5px;color:var(--muted);margin-top:6px}
 .msgbox{border-top:1.5px dashed var(--line);padding-top:8px}
 .msgbox summary{cursor:pointer;font-size:13px;font-weight:800;color:var(--navy,#1b2a4a);list-style:none}
@@ -507,6 +508,7 @@ function filtered(){
   }).sort((x,y)=>x.name.localeCompare(y.name,'ko'));
 }
 const SIM_SETS={DY:'동아윤',DY68:'동아윤',DY4:'동아윤',DI68:'동아이',MR46:'미래엔',MR57:'미래엔',BS78:'비상',NK78:'능률김',CJ46:'천재소',CJ67:'천재소'};
+const SIM_OPEN=new Set();
 function simLine(x){
   const les=/^\d+$/.test(x.lesson)?x.lesson+'과':x.lesson; const ok=x.result==='통과';
   let wr={}, wg={}; try{ wr=JSON.parse(x.writing||'{}'); }catch(e){} try{ wg=JSON.parse(x.wgrade||'{}'); }catch(e){}
@@ -516,7 +518,9 @@ function simLine(x){
   const tl=nW?`맞은 문항 ${esc(x.correct)}/${esc(x.total)} · 서술형 ${okW}/${nW}`:`객관식 ${esc(x.correct)}/${esc(x.total)}`;
   return `<div class="simr ${ok?'ok':'ng'}"><div class="simh"><b>${esc(x.round)}차</b> ${esc(SIM_SETS[x.set]||x.set)} ${esc(les)} ${x.kind==='재도전'?'<span class="rt">재도전</span>':''}<span class="sc">${esc(x.score)}점 · ${ok?'통과':'재시험'}</span><small>${esc(x.at)}</small></div>`+
     `<div class="simw">${x.wrong?('✗ 틀린 번호: <b>'+esc(x.wrong)+'</b>'):'모두 정답'} <small>(${tl})</small></div>`+
-    (wk.length?`<details><summary>서술형 ${wk.length}문항 보기${nW?' · 자동채점':''}</summary>${wk.map(n=>`<div class="wa">${mark(n)}<b>${esc(n)}</b> ${wr[n]?esc(wr[n]):'<span class="na">(빈칸)</span>'}${wg[n]&&wg[n].s<1&&wg[n].k?`<div class="wk">정답: ${esc(wg[n].k)}</div>`:''}</div>`).join('')}<div class="wnote">✓ 정답 · △ 일부 맞음 · ✗ 다름 — 표현이 달라도 맞는 답일 수 있으니 ✗·△만 확인해 주세요.</div></details>`:'')+`</div>`;
+    (wk.length?`<details class="wdet" data-simrow="${esc(x.row||'')}"${SIM_OPEN.has(String(x.row))?' open':''}><summary>서술형 ${wk.length}문항 보기${nW?' · 자동채점':''}</summary>${wk.map(n=>{
+      const g=wg[n]; const bt=(g&&x.row)?`<span class="wbt">${g.s>=1?`<button data-simmark="${esc(x.row)}|${esc(n)}|0">틀림 처리</button>`:`<button class="ok" data-simmark="${esc(x.row)}|${esc(n)}|1">맞음 처리</button>`}${g.m?`<button data-simmark="${esc(x.row)}|${esc(n)}|auto">자동채점으로</button><em>✎ ${esc(g.m)} 선생님</em>`:''}</span>`:'';
+      return `<div class="wa">${mark(n)}<b>${esc(n)}</b> ${wr[n]?esc(wr[n]):'<span class="na">(빈칸)</span>'}${g&&g.s<1&&g.k?`<div class="wk">정답: ${esc(g.k)}</div>`:''}${bt}</div>`;}).join('')}<div class="wnote">✓ 정답 · △ 일부 맞음 · ✗ 다름 — 표현이 달라도 맞는 답이면 <b>맞음 처리</b>를 눌러 주세요. 점수가 바로 다시 계산돼요.</div></details>`:'')+`</div>`;
 }
 function simHTML(a){
   const list=(S.sims||[]).filter(x=>x.studentId===a.id);
@@ -700,6 +704,18 @@ function renderCard(a){
 
 /* ---------- events ---------- */
 function findA(el){ const c=el.closest('.card'); return c && S.applicants.find(a=>a.id===c.dataset.id); }
+document.addEventListener('toggle', e=>{ const d=e.target; if(d.classList && d.classList.contains('wdet') && d.dataset.simrow){ d.open?SIM_OPEN.add(d.dataset.simrow):SIM_OPEN.delete(d.dataset.simrow); } }, true);
+document.addEventListener('click', async e=>{
+  const b=e.target.closest('[data-simmark]'); if(!b) return;
+  const [row,no,s]=b.dataset.simmark.split('|'); const x=(S.sims||[]).find(z=>String(z.row)===row); if(!x) return;
+  b.disabled=true; b.textContent='저장 중…';
+  try{
+    const res=await apiPost({action:'simMark', row:row, at:x.at, name:x.name, no:no, s:s});
+    if(!res.ok) throw new Error(res.error||'저장 실패');
+    const i=S.sims.indexOf(x); S.sims[i]=res.sim; render();
+    toast(`${x.name} ${no}번을 ${s==='1'?'맞음':s==='0'?'틀림':'자동채점'}으로 바꿨어요 → ${res.sim.score}점 · ${res.sim.result}`);
+  }catch(err){ toast(String(err.message||err).indexOf('unknown')>=0?'서버(Code.gs)를 새 버전으로 배포해 주세요':'저장 실패 — '+(err.message||err)); render(); }
+});
 document.addEventListener('toggle', e=>{ const d=e.target; if(d.classList && d.classList.contains('msgbox')){ d.open?MSG_OPEN.add(d.dataset.msg):MSG_OPEN.delete(d.dataset.msg); } }, true);
 document.addEventListener('click', async e=>{
   const cp=e.target.closest('[data-copymsg]'); if(!cp) return;
