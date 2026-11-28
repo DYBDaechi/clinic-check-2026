@@ -571,9 +571,10 @@ function resizeImage(file){
     ok(c.toDataURL('image/jpeg',0.85)); }; im.src=fr.result; }; fr.readAsDataURL(file); });
 }
 async function diagRun(){
-  const a=DG.a; dmStat('🤖 AI가 진단시트를 읽고 있어요… (10~20초)'); $('#dmSave').disabled=true; $('#dmNote').textContent='';
+  const a=DG.a; const t0=Date.now(); const tick=()=>dmStat(`🤖 AI가 진단시트를 읽고 있어요… ${Math.round((Date.now()-t0)/1000)}초 (보통 20~40초, 붐비면 1분)`); tick(); clearInterval(DG.timer); DG.timer=setInterval(tick,1000); $('#dmSave').disabled=true; $('#dmNote').textContent='';
   try{
     const res=await apiPost({action:'diagRead', image:DG.img, mime:DG.mime, studentName:a.name, school:a.school});
+    clearInterval(DG.timer); if(DG.a!==a) return;
     if(!res.ok) throw new Error(res.error||'판독 실패');
     const r=res.read||{};
     if(r.test) dmSet('dmTest', /재/.test(r.test)?'재도전':'Simulation');
@@ -588,9 +589,9 @@ async function diagRun(){
   }catch(err){
     const m=String(err.message||err);
     dmStat(m.indexOf('NO_KEY')>=0?'AI 연결(API 키)이 아직 설정되지 않았어요. 아래 칸에 직접 입력해서 저장할 수 있어요.':m.indexOf('unknown')>=0?'서버(Code.gs)를 새 버전으로 배포해 주세요. 직접 입력해서 저장은 가능해요.':'AI가 읽지 못했어요 — 직접 입력해서 저장할 수 있어요. ('+m.slice(0,80)+')', true);
-  }finally{ $('#dmSave').disabled=false; }
+  }finally{ clearInterval(DG.timer); $('#dmSave').disabled=false; }
 }
-function diagClose(){ $('#diagModal').classList.add('hidden'); DG.a=null; DG.img=''; $('#diagFile').value=''; }
+function diagClose(){ clearInterval(DG.timer); $('#diagModal').classList.add('hidden'); DG.a=null; DG.img=''; $('#diagFile').value=''; }
 document.addEventListener('click', e=>{
   const b=e.target.closest('[data-diagup]'); if(!b) return;
   const a=(S.applicants||[]).find(x=>x.id===b.dataset.diagup); if(!a) return;
